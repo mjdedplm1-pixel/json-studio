@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JSON Studio — Custom Export to CSV, PDF &amp; Word</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+Malayalam:wght@400;500;600;700&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <!-- PDF Export Libraries (jsPDF + AutoTable + html2canvas for Unicode/Malayalam) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"
+    defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" defer></script>
+  <!-- DOCX Export Library (JSZip for generating real .docx OOXML files) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <span>{}</span>
+        </div>
+        <div>
+          <div class="brand-title-row">
+            <h1>JSON Studio</h1>
+            <span class="version-pill">Client-Side</span>
+          </div>
+          <p class="subtitle">Transform, filter, and export custom JSON datasets to CSV, PDF, or Word</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="themeToggleBtn" class="btn btn-icon-only" type="button" title="Toggle Dark/Light Theme"
+          aria-label="Toggle Dark/Light Theme">
+          <svg id="sunIcon" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+          <svg id="moonIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <button id="loadSampleBtn" class="btn btn-secondary" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          <span>Load Sample</span>
+        </button>
+        <button id="resetBtn" class="btn btn-ghost hidden" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+          <span>New File</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Upload / Paste Section -->
+    <section id="uploadSection" class="upload-hero">
+      <div class="hero-copy">
+        <span class="eyebrow">Private &bull; Instant &bull; No Server Required</span>
+        <h2>Turn raw JSON into clean, custom reports</h2>
+        <p>Upload any `.json` file or paste raw JSON. Pick only the columns you need, rename headers, filter rows,
+          and download in seconds.</p>
+        <div class="feature-pills">
+          <span class="pill">Nested Flattening</span>
+          <span class="pill">Custom Column Order</span>
+          <span class="pill">Row Filtering</span>
+          <span class="pill">CSV &bull; PDF &bull; Word (.docx)</span>
+        </div>
+      </div>
+
+      <div class="card upload-card">
+        <div class="tabs" role="tablist">
+          <button id="tabUpload" class="tab-btn active" type="button" role="tab" aria-selected="true">Upload
+            File</button>
+          <button id="tabPaste" class="tab-btn" type="button" role="tab" aria-selected="false">Paste JSON</button>
+        </div>
+
+        <div id="panelUpload" class="tab-panel">
+          <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Upload JSON file">
+            <input id="fileInput" type="file" accept=".json,application/json" hidden />
+            <div class="upload-icon-ring" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </div>
+            <h3>Drop your JSON file here</h3>
+            <p>or <span class="link-text">browse from computer</span></p>
+            <span class="file-types-hint">Supports arrays, nested objects, and multi-dataset JSON</span>
+          </div>
+        </div>
+
+        <div id="panelPaste" class="tab-panel hidden">
+          <textarea id="pasteJsonInput" class="json-textarea" rows="9"
+            placeholder='[{"id": 1, "name": "Alice", "role": "Engineer"}]'></textarea>
+          <div class="paste-actions">
+            <button id="parsePasteBtn" class="btn btn-primary" type="button">Parse &amp; Load JSON</button>
+          </div>
+        </div>
+
+        <div id="fileError" class="alert alert-error hidden" role="alert"></div>
+      </div>
+    </section>
+
+    <!-- Workspace -->
+    <div id="workspace" class="workspace hidden">
+      <!-- Top Bar & KPIs -->
+      <div class="workspace-top">
+        <div class="card bar-card">
+          <div class="file-meta">
+            <span class="badge badge-primary" id="fileNameBadge">data.json</span>
+            <span class="meta-text" id="fileStats">0 records</span>
+          </div>
+          <div id="datasetPickerWrap" class="dataset-picker hidden">
+            <label for="datasetSelect">Dataset:</label>
+            <select id="datasetSelect" class="input-select"></select>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <span class="kpi-label">Total Rows</span>
+            <strong class="kpi-value" id="kpiTotalRows">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Selected Columns</span>
+            <strong class="kpi-value" id="kpiActiveCols">0</strong>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-label">Filtered Rows</span>
+            <strong class="kpi-value" id="kpiFilteredRows">0</strong>
+          </div>
+          <div class="kpi-card kpi-highlight">
+            <span class="kpi-label">Ready to Export</span>
+            <strong class="kpi-value" id="kpiExportRows">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-layout">
+        <!-- Left Sidebar -->
+        <aside class="sidebar">
+          <!-- Step 1: Fields -->
+          <section class="card">
+            <div class="card-header">
+              <div class="step-title">
+                <span class="step-num">1</span>
+                <h3>Fields &amp; Headers</h3>
+              </div>
+              <div class="mini-actions">
+                <button id="toggleAddColBtn" class="btn-add-col" type="button">+ Add Column</button>
+                <button id="selectAllFieldsBtn" class="btn-link" type="button">All</button>
+                <span>&bull;</span>
+                <button id="deselectAllFieldsBtn" class="btn-link" type="button">None</button>
+              </div>
+            </div>
+
+            <div id="addColumnPanel" class="add-col-panel hidden">
+              <div class="form-group">
+                <label for="newColNameInput">New Column Name</label>
+                <input id="newColNameInput" type="text" class="input-text" placeholder="e.g. Remarks, Full Name, Status" />
+              </div>
+              <div class="form-group">
+                <label for="newColValueInput">Default Value or Template <span class="muted-hint">(optional)</span></label>
+                <input id="newColValueInput" type="text" class="input-text" placeholder='Leave blank or use {field}, e.g. {name} ({place})' />
+                <div id="fieldChipsWrap" class="field-chips" aria-label="Insert existing field"></div>
+              </div>
+              <div class="add-col-actions">
+                <button id="cancelAddColBtn" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+                <button id="confirmAddColBtn" class="btn btn-primary btn-sm" type="button">Create Column</button>
+              </div>
+            </div>
+            <div class="search-input-wrap">
+              <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input id="fieldSearchInput" type="search" class="input-text with-icon" placeholder="Search fields..." />
+            </div>
+            <div id="fieldsList" class="fields-list" aria-label="Available JSON fields"></div>
+          </section>
+
+          <!-- Step 2: Settings -->
+          <section class="card">
+            <div class="card-header">
+              <div class="step-title">
+                <span class="step-num">2</span>
+                <h3>Export Settings</h3>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="exportTitleInput">Document Title (PDF &amp; Word)</label>
+              <input id="exportTitleInput" type="text" class="input-text" value="Exported JSON Data" />
+            </div>
+            <div class="form-group">
+              <label for="exportFilenameInput">File Name</label>
+              <input id="exportFilenameInput" type="text" class="input-text" value="custom-export" />
+            </div>
+            <div class="form-group">
+              <label for="pdfOrientationSelect">PDF Orientation</label>
+              <select id="pdfOrientationSelect" class="input-select">
+                <option value="auto">Auto (based on columns)</option>
+                <option value="portrait">Portrait</option>
+                <option value="landscape">Landscape</option>
+              </select>
+            </div>
+            <div class="form-group checkbox-group">
+              <label>
+                <input id="flattenArraysCheckbox" type="checkbox" checked />
+                <span>Join nested arrays as comma-separated text</span>
+              </label>
+            </div>
+            <div class="sl-settings-box">
+              <div class="form-group checkbox-group">
+                <label>
+                  <input id="includeSlCheckbox" type="checkbox" checked />
+                  <span>Include Serial Number (SL No)</span>
+                </label>
+              </div>
+              <div id="slConfigFields" class="sl-config-grid">
+                <div>
+                  <label for="slHeaderInput">SL Header</label>
+                  <input id="slHeaderInput" type="text" class="input-text" value="SL No" />
+                </div>
+                <div>
+                  <label for="slStartInput">Start From</label>
+                  <div class="sl-start-row">
+                    <input id="slStartInput" type="number" class="input-text" value="1" />
+                    <button id="applySlBtn" class="btn btn-secondary btn-sm" type="button" title="Re-number all rows from Start From">Reset</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Step 3: Export -->
+          <section class="card export-card">
+            <div class="card-header">
+              <div class="step-title">
+                <span class="step-num">3</span>
+                <h3>Download Export</h3>
+              </div>
+            </div>
+            <p class="export-summary" id="exportSummary">0 rows &times; 0 columns selected</p>
+            <div class="export-buttons">
+              <button id="exportCsvBtn" class="btn btn-export btn-csv" type="button">
+                <span class="export-btn-left">
+                  <span class="ext-tag">CSV</span>
+                  <span>Spreadsheet (CSV)</span>
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+              </button>
+              <button id="exportPdfBtn" class="btn btn-export btn-pdf" type="button">
+                <span class="export-btn-left">
+                  <span class="ext-tag">PDF</span>
+                  <span>PDF Document</span>
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+              </button>
+              <button id="exportWordBtn" class="btn btn-export btn-word" type="button">
+                <span class="export-btn-left">
+                  <span class="ext-tag">DOCX</span>
+                  <span>Word Document</span>
+                </span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+              </button>
+            </div>
+            <div id="exportStatus" class="alert alert-info hidden" role="status"></div>
+          </section>
+        </aside>
+
+        <!-- Right Main Area: Data Preview -->
+        <section class="card preview-card">
+          <div class="preview-toolbar">
+            <div>
+              <h3>Live Data Preview</h3>
+              <p class="meta-text" id="previewMeta">Showing 0 of 0 rows</p>
+            </div>
+            <div class="toolbar-controls">
+              <div class="search-input-wrap search-rows">
+                <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input id="rowSearchInput" type="search" class="input-text with-icon" placeholder="Filter rows..." />
+              </div>
+              <select id="filterColumnSelect" class="input-select">
+                <option value="__all__">All Columns</option>
+              </select>
+              <select id="sortColumnSelect" class="input-select" aria-label="Sort by column">
+                <option value="">Sort: Default</option>
+                <option value="__sl__">Sort: SL No</option>
+              </select>
+              <button id="sortDirBtn" class="btn btn-secondary btn-sm" type="button" title="Toggle sort direction">Asc ↑</button>
+            </div>
+          </div>
+
+          <div class="row-selection-bar">
+            <label class="checkbox-inline">
+              <input id="selectAllRowsCheckbox" type="checkbox" checked />
+              <span>Select all filtered rows</span>
+            </label>
+            <span class="meta-text" id="selectedRowsCount">0 rows selected</span>
+          </div>
+
+          <div class="table-wrap">
+            <table id="previewTable" class="data-table">
+              <thead id="previewThead"></thead>
+              <tbody id="previewTbody"></tbody>
+            </table>
+            <div id="emptyState" class="empty-state hidden">
+              <p>No matching rows or fields selected.</p>
+              <span>Try clearing your search filter or selecting at least one field.</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <footer class="app-footer">
+    <div class="container">
+      <p>JSON Studio &bull; 100% client-side processing &bull; Export custom JSON data to CSV, PDF, and Word</p>
+    </div>
+  </footer>
+</body>
+
+</html>
