@@ -69,6 +69,7 @@
     exportCsvBtn: document.getElementById("exportCsvBtn"),
     exportPdfBtn: document.getElementById("exportPdfBtn"),
     exportWordBtn: document.getElementById("exportWordBtn"),
+    exportJsonBtn: document.getElementById("exportJsonBtn"),
     exportStatus: document.getElementById("exportStatus"),
     previewMeta: document.getElementById("previewMeta"),
     rowSearchInput: document.getElementById("rowSearchInput"),
@@ -80,10 +81,16 @@
     previewThead: document.getElementById("previewThead"),
     previewTbody: document.getElementById("previewTbody"),
     emptyState: document.getElementById("emptyState"),
+    pdfPreviewModal: document.getElementById("pdfPreviewModal"),
+    pdfPreviewFilename: document.getElementById("pdfPreviewFilename"),
+    confirmDownloadPdfBtn: document.getElementById("confirmDownloadPdfBtn"),
+    closePdfModalBtn: document.getElementById("closePdfModalBtn"),
+    pdfPreviewFrame: document.getElementById("pdfPreviewFrame"),
     toast: document.getElementById("toast"),
   };
 
   let toastTimer = null;
+  let pendingPdf = null;
 
   // Sample JSON for quick testing
   const SAMPLE_JSON = {
@@ -284,6 +291,11 @@
   el.exportCsvBtn.addEventListener("click", exportCsv);
   el.exportPdfBtn.addEventListener("click", exportPdf);
   el.exportWordBtn.addEventListener("click", exportWord);
+  el.exportJsonBtn.addEventListener("click", exportJson);
+
+  el.exportTitleInput.addEventListener("input", saveWorkspace);
+  el.exportFilenameInput.addEventListener("input", saveWorkspace);
+  el.pdfOrientationSelect.addEventListener("change", saveWorkspace);
 
   // ---------- File & JSON Parsing ----------
 
@@ -745,6 +757,7 @@
       renameInput.addEventListener("input", (e) => {
         field.label = e.target.value || field.key;
         renderPreviewHeaderOnly();
+        saveWorkspace();
       });
 
       item.append(top, renameInput);
@@ -897,6 +910,8 @@
             if (state.sortKey === "__sl__") {
               applyRowFilter();
               renderPreview();
+            } else {
+              saveWorkspace();
             }
           };
 
@@ -953,6 +968,7 @@
           const commit = () => {
             row[f.key] = input.value;
             renderCellContent(row[f.key]);
+            saveWorkspace();
           };
 
           input.addEventListener("blur", commit);
@@ -976,6 +992,7 @@
     if (filtered.length > previewLimit) {
       el.previewMeta.textContent += ` (previewing first ${previewLimit})`;
     }
+    saveWorkspace();
   }
 
   function updateSelectionCounters() {
@@ -988,6 +1005,7 @@
       selectedInFilter > 0 && selectedInFilter < filtered.length;
     el.exportSummary.textContent = `${selectedInFilter} rows × ${activeFields.length} columns selected`;
     updateKPIs(activeFields.length, filtered.length, selectedInFilter);
+    saveWorkspace();
   }
 
   // ---------- Export Helpers ----------
@@ -1115,18 +1133,68 @@
         head: [payload.headers],
         body: payload.body,
         startY: 72,
-        styles: { fontSize: 8.5, cellPadding: 5, overflow: "linebreak" },
-        headStyles: { fillColor: [37, 99, 235], textColor: 255, fontStyle: "bold" },
-        alternateRowStyles: { fillColor: [248, 250, 252] },
+        theme: "grid",
+        styles: {
+          fontSize: 8.5,
+          cellPadding: 5,
+          overflow: "linebreak",
+          textColor: [15, 23, 42],
+          lineColor: [203, 213, 225],
+          lineWidth: 0.5,
+        },
+        headStyles: {
+          fillColor: [241, 245, 249],
+          textColor: [15, 23, 42],
+          fontStyle: "bold",
+          lineColor: [203, 213, 225],
+          lineWidth: 0.5,
+        },
         margin: { left: 40, right: 40 },
       });
     }
 
-    doc.save(`${payload.filename}.pdf`);
-    const msg = `Exported ${payload.body.length} rows to ${payload.filename}.pdf`;
+    const pdfBlob = doc.output("blob");
+    openPdfPreview(pdfBlob, payload.filename, payload.body.length);
+  }
+
+  function openPdfPreview(blob, filename, rowCount) {
+    closePdfPreview();
+    const url = URL.createObjectURL(blob);
+    pendingPdf = { blob, url, filename, rowCount };
+    el.pdfPreviewFilename.textContent = `${filename}.pdf`;
+    el.pdfPreviewFrame.src = url;
+    el.pdfPreviewModal.classList.remove("hidden");
+    showStatus(`Previewing ${filename}.pdf (${rowCount} rows)`);
+  }
+
+  function closePdfPreview() {
+    el.pdfPreviewModal.classList.add("hidden");
+    el.pdfPreviewFrame.src = "";
+    if (pendingPdf && pendingPdf.url) {
+      URL.revokeObjectURL(pendingPdf.url);
+    }
+    pendingPdf = null;
+  }
+
+  el.closePdfModalBtn.addEventListener("click", closePdfPreview);
+  el.pdfPreviewModal.addEventListener("click", (e) => {
+    if (e.target === el.pdfPreviewModal) closePdfPreview();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !el.pdfPreviewModal.classList.contains("hidden")) {
+      closePdfPreview();
+    }
+  });
+
+  el.confirmDownloadPdfBtn.addEventListener("click", () => {
+    if (!pendingPdf) return;
+    const { blob, filename, rowCount } = pendingPdf;
+    triggerDownload(blob, `${filename}.pdf`);
+    closePdfPreview();
+    const msg = `Exported ${rowCount} rows to ${filename}.pdf`;
     showStatus(msg);
     showToast(msg);
-  }
+  });
 
   async function exportPdfUnicode(payload, orientation) {
     showStatus("Rendering Unicode/Malayalam PDF...");
@@ -1182,11 +1250,11 @@
           ${headerHtml}
           <table style="width:100%;border-collapse:collapse;font-size:12px;line-height:1.45;">
             <thead>
-              <tr style="background:#2563eb;color:#ffffff;">
+              <tr style="background:#f1f5f9;color:#0f172a;">
                 ${payload.headers
                   .map(
                     (h) =>
-                      `<th style="padding:8px 10px;text-align:left;font-weight:600;border:1px solid #1d4ed8;">${esc(h)}</th>`
+                      `<th style="padding:8px 10px;text-align:left;font-weight:600;border:1px solid #cbd5e1;">${esc(h)}</th>`
                   )
                   .join("")}
               </tr>
@@ -1194,12 +1262,12 @@
             <tbody>
               ${slice
                 .map(
-                  (row, idx) => `
-                  <tr style="background:${idx % 2 === 1 ? "#f8fafc" : "#ffffff"};">
+                  (row) => `
+                  <tr style="background:#ffffff;">
                     ${row
                       .map(
                         (cell) =>
-                          `<td style="padding:7px 10px;border:1px solid #e2e8f0;color:#0f172a;word-break:break-word;">${esc(cell)}</td>`
+                          `<td style="padding:7px 10px;border:1px solid #cbd5e1;color:#0f172a;word-break:break-word;">${esc(cell)}</td>`
                       )
                       .join("")}
                   </tr>`
@@ -1228,10 +1296,8 @@
         doc.addImage(imgData, "PNG", margin, margin, drawW, drawH);
       }
 
-      doc.save(`${payload.filename}.pdf`);
-      const msg = `Exported ${payload.body.length} rows to ${payload.filename}.pdf`;
-      showStatus(msg);
-      showToast(msg);
+      const pdfBlob = doc.output("blob");
+      openPdfPreview(pdfBlob, payload.filename, payload.body.length);
     } finally {
       sandbox.remove();
     }
@@ -1252,9 +1318,8 @@
       <style>
         body{font-family:"Noto Sans Malayalam","Nirmala UI",sans-serif;padding:24px;color:#0f172a;}
         table{width:100%;border-collapse:collapse;font-size:12px;}
-        th{background:#2563eb;color:#fff;padding:8px;text-align:left;border:1px solid #1d4ed8;}
+        th{background:#f1f5f9;color:#0f172a;padding:8px;text-align:left;border:1px solid #cbd5e1;}
         td{padding:7px 8px;border:1px solid #cbd5e1;}
-        tr:nth-child(even){background:#f8fafc;}
       </style></head><body>
       <h2>${esc(payload.title)}</h2>
       <table><thead><tr>${payload.headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
@@ -1401,13 +1466,134 @@
     });
   }
 
+  const STORAGE_KEY = "json-studio-workspace-v1";
+  let saveTimer = null;
+
+  function saveWorkspace() {
+    if (!state.rawJson && state.flatRows.length === 0) return;
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try {
+        const snapshot = {
+          fileName: state.fileName,
+          datasets: state.datasets,
+          activeDatasetIndex: state.activeDatasetIndex,
+          flatRows: state.flatRows,
+          fields: state.fields,
+          slValues: state.slValues,
+          selectedRowIndices: Array.from(state.selectedRowIndices),
+          rowSearch: state.rowSearch,
+          filterColumn: state.filterColumn,
+          sortKey: state.sortKey,
+          sortDir: state.sortDir,
+          settings: {
+            title: el.exportTitleInput.value,
+            filename: el.exportFilenameInput.value,
+            pdfOrientation: el.pdfOrientationSelect.value,
+            flattenArrays: el.flattenArraysCheckbox.checked,
+            includeSl: el.includeSlCheckbox.checked,
+            slHeader: el.slHeaderInput.value,
+            slStart: el.slStartInput.value,
+          },
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+      } catch (err) {
+        console.warn("Could not save workspace to localStorage:", err);
+      }
+    }, 200);
+  }
+
+  function restoreWorkspace() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const snap = JSON.parse(raw);
+      if (!snap || !Array.isArray(snap.flatRows) || !Array.isArray(snap.fields)) return;
+
+      state.rawJson = snap.datasets?.[snap.activeDatasetIndex]?.rows || snap.flatRows;
+      state.fileName = snap.fileName || "restored-data.json";
+      state.datasets = Array.isArray(snap.datasets) ? snap.datasets : [{ path: "root", rows: snap.flatRows }];
+      state.activeDatasetIndex = snap.activeDatasetIndex || 0;
+      state.flatRows = snap.flatRows;
+      state.fields = snap.fields;
+      state.slValues = Array.isArray(snap.slValues) ? snap.slValues : [];
+      state.selectedRowIndices = new Set(Array.isArray(snap.selectedRowIndices) ? snap.selectedRowIndices : []);
+      state.rowSearch = snap.rowSearch || "";
+      state.filterColumn = snap.filterColumn || "__all__";
+      state.sortKey = snap.sortKey || "";
+      state.sortDir = snap.sortDir || "asc";
+
+      if (snap.settings) {
+        el.exportTitleInput.value = snap.settings.title ?? "Exported JSON Data";
+        el.exportFilenameInput.value = snap.settings.filename ?? "custom-export";
+        el.pdfOrientationSelect.value = snap.settings.pdfOrientation ?? "auto";
+        el.flattenArraysCheckbox.checked = snap.settings.flattenArrays !== false;
+        el.includeSlCheckbox.checked = snap.settings.includeSl !== false;
+        el.slHeaderInput.value = snap.settings.slHeader ?? "SL No";
+        el.slStartInput.value = snap.settings.slStart ?? "1";
+      }
+
+      el.slConfigFields.classList.toggle("hidden", !el.includeSlCheckbox.checked);
+      el.rowSearchInput.value = state.rowSearch;
+      el.sortDirBtn.textContent = state.sortDir === "asc" ? "Asc ↑" : "Desc ↓";
+      el.fileNameBadge.textContent = state.fileName;
+      el.fileStats.textContent = `${state.flatRows.length} rows • ${state.fields.length} fields`;
+
+      el.datasetSelect.innerHTML = "";
+      state.datasets.forEach((ds, i) => {
+        const opt = document.createElement("option");
+        opt.value = String(i);
+        opt.textContent = `${ds.path} (${ds.rows.length} rows)`;
+        el.datasetSelect.appendChild(opt);
+      });
+      el.datasetSelect.value = String(state.activeDatasetIndex);
+      el.datasetPickerWrap.classList.toggle("hidden", state.datasets.length <= 1);
+
+      el.uploadSection.classList.add("hidden");
+      el.workspace.classList.remove("hidden");
+      el.resetBtn.classList.remove("hidden");
+
+      populateFilterColumnSelect();
+      el.filterColumnSelect.value = state.filterColumn;
+      applyRowFilter();
+      renderFieldsList();
+      renderPreview();
+      showToast("Restored your previous session from local storage");
+    } catch (err) {
+      console.warn("Could not restore workspace:", err);
+    }
+  }
+
+  function exportJson() {
+    const payload = getExportPayload();
+    if (!payload) return;
+
+    const jsonArray = payload.body.map((row) => {
+      const obj = {};
+      payload.headers.forEach((header, idx) => {
+        obj[header] = row[idx];
+      });
+      return obj;
+    });
+
+    const blob = new Blob([JSON.stringify(jsonArray, null, 2)], {
+      type: "application/json;charset=utf-8;",
+    });
+    triggerDownload(blob, `${payload.filename}.json`);
+    const msg = `Exported ${jsonArray.length} rows to ${payload.filename}.json`;
+    showStatus(msg);
+    showToast(msg);
+  }
+
   // ---------- UI Helpers ----------
 
   function resetApp() {
+    localStorage.removeItem(STORAGE_KEY);
     state.rawJson = null;
     state.datasets = [];
     state.flatRows = [];
     state.fields = [];
+    state.slValues = [];
     state.filteredIndices = [];
     state.selectedRowIndices.clear();
     el.workspace.classList.add("hidden");
@@ -1415,6 +1601,7 @@
     el.uploadSection.classList.remove("hidden");
     hideError();
     hideStatus();
+    showToast("Cleared saved session");
   }
 
   function showError(msg) {
@@ -1446,4 +1633,5 @@
   }
 
   initTheme();
+  restoreWorkspace();
 })();
