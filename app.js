@@ -17,6 +17,8 @@
     slValues: [],
     sortKey: "",
     sortDir: "asc",
+    viewMode: "table",
+    formPos: 0,
   };
 
   // DOM Elements
@@ -59,6 +61,7 @@
     exportTitleInput: document.getElementById("exportTitleInput"),
     exportFilenameInput: document.getElementById("exportFilenameInput"),
     pdfOrientationSelect: document.getElementById("pdfOrientationSelect"),
+    pdfRowsPerPageInput: document.getElementById("pdfRowsPerPageInput"),
     flattenArraysCheckbox: document.getElementById("flattenArraysCheckbox"),
     includeSlCheckbox: document.getElementById("includeSlCheckbox"),
     slConfigFields: document.getElementById("slConfigFields"),
@@ -76,8 +79,19 @@
     filterColumnSelect: document.getElementById("filterColumnSelect"),
     sortColumnSelect: document.getElementById("sortColumnSelect"),
     sortDirBtn: document.getElementById("sortDirBtn"),
+    tableModeBtn: document.getElementById("tableModeBtn"),
+    formModeBtn: document.getElementById("formModeBtn"),
+    addRecordBtn: document.getElementById("addRecordBtn"),
     selectAllRowsCheckbox: document.getElementById("selectAllRowsCheckbox"),
     selectedRowsCount: document.getElementById("selectedRowsCount"),
+    tableViewContainer: document.getElementById("tableViewContainer"),
+    formViewContainer: document.getElementById("formViewContainer"),
+    formPrevBtn: document.getElementById("formPrevBtn"),
+    formNextBtn: document.getElementById("formNextBtn"),
+    formRecordSelect: document.getElementById("formRecordSelect"),
+    formIncludeCheckbox: document.getElementById("formIncludeCheckbox"),
+    formDeleteRecordBtn: document.getElementById("formDeleteRecordBtn"),
+    formFieldsGrid: document.getElementById("formFieldsGrid"),
     previewThead: document.getElementById("previewThead"),
     previewTbody: document.getElementById("previewTbody"),
     emptyState: document.getElementById("emptyState"),
@@ -296,6 +310,92 @@
   el.exportTitleInput.addEventListener("input", saveWorkspace);
   el.exportFilenameInput.addEventListener("input", saveWorkspace);
   el.pdfOrientationSelect.addEventListener("change", saveWorkspace);
+  el.pdfRowsPerPageInput.addEventListener("change", () => {
+    const val = Math.max(25, Number(el.pdfRowsPerPageInput.value) || 25);
+    el.pdfRowsPerPageInput.value = String(val);
+    saveWorkspace();
+  });
+
+  function setViewMode(mode, targetPos = null) {
+    state.viewMode = mode;
+    if (targetPos !== null) state.formPos = targetPos;
+    const isForm = mode === "form";
+    el.tableModeBtn.classList.toggle("active", !isForm);
+    el.formModeBtn.classList.toggle("active", isForm);
+    el.tableViewContainer.classList.toggle("hidden", isForm);
+    el.formViewContainer.classList.toggle("hidden", !isForm);
+    if (isForm) {
+      renderFormEditor();
+    }
+  }
+
+  el.tableModeBtn.addEventListener("click", () => setViewMode("table"));
+  el.formModeBtn.addEventListener("click", () => setViewMode("form"));
+
+  el.formPrevBtn.addEventListener("click", () => {
+    if (state.formPos > 0) {
+      state.formPos--;
+      renderFormEditor();
+    }
+  });
+
+  el.formNextBtn.addEventListener("click", () => {
+    if (state.formPos < state.filteredIndices.length - 1) {
+      state.formPos++;
+      renderFormEditor();
+    }
+  });
+
+  el.formRecordSelect.addEventListener("change", (e) => {
+    state.formPos = Number(e.target.value) || 0;
+    renderFormEditor();
+  });
+
+  el.formIncludeCheckbox.addEventListener("change", (e) => {
+    const rowIdx = state.filteredIndices[state.formPos];
+    if (rowIdx === undefined) return;
+    if (e.target.checked) state.selectedRowIndices.add(rowIdx);
+    else state.selectedRowIndices.delete(rowIdx);
+    updateSelectionCounters();
+  });
+
+  el.formDeleteRecordBtn.addEventListener("click", () => {
+    const rowIdx = state.filteredIndices[state.formPos];
+    if (rowIdx === undefined) return;
+    state.flatRows.splice(rowIdx, 1);
+    state.slValues.splice(rowIdx, 1);
+    const updatedSelected = new Set();
+    state.selectedRowIndices.forEach((idx) => {
+      if (idx < rowIdx) updatedSelected.add(idx);
+      else if (idx > rowIdx) updatedSelected.add(idx - 1);
+    });
+    state.selectedRowIndices = updatedSelected;
+    applyRowFilter();
+    if (state.formPos >= state.filteredIndices.length) {
+      state.formPos = Math.max(0, state.filteredIndices.length - 1);
+    }
+    renderPreview();
+    showToast("Record deleted");
+  });
+
+  el.addRecordBtn.addEventListener("click", () => {
+    const newRow = {};
+    state.fields.forEach((f) => {
+      newRow[f.key] = "";
+    });
+    const newIdx = state.flatRows.length;
+    state.flatRows.push(newRow);
+    const start = Number(el.slStartInput.value);
+    const base = Number.isFinite(start) ? start : 1;
+    state.slValues.push(String(base + newIdx));
+    state.selectedRowIndices.add(newIdx);
+    applyRowFilter();
+    const posInFiltered = state.filteredIndices.indexOf(newIdx);
+    state.formPos = posInFiltered >= 0 ? posInFiltered : Math.max(0, state.filteredIndices.length - 1);
+    setViewMode("form", state.formPos);
+    renderPreview();
+    showToast("Added new person/record");
+  });
 
   // ---------- File & JSON Parsing ----------
 
@@ -863,6 +963,10 @@
       th.addEventListener("click", () => toggleSort(f.key));
       headTr.appendChild(th);
     });
+
+    const actTh = document.createElement("th");
+    actTh.textContent = "Edit";
+    headTr.appendChild(actTh);
     el.previewThead.appendChild(headTr);
 
     const previewLimit = 500;
@@ -985,6 +1089,16 @@
         tr.appendChild(td);
       });
 
+      const actTd = document.createElement("td");
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn-row-edit";
+      editBtn.textContent = "Form";
+      editBtn.title = "Edit this person in Form View";
+      editBtn.addEventListener("click", () => setViewMode("form", displayIdx));
+      actTd.appendChild(editBtn);
+      tr.appendChild(actTd);
+
       frag.appendChild(tr);
     });
 
@@ -992,7 +1106,83 @@
     if (filtered.length > previewLimit) {
       el.previewMeta.textContent += ` (previewing first ${previewLimit})`;
     }
+    if (state.viewMode === "form") {
+      renderFormEditor();
+    }
     saveWorkspace();
+  }
+
+  function renderFormEditor() {
+    const filtered = state.filteredIndices;
+    const activeFields = getActiveFields();
+    el.formFieldsGrid.innerHTML = "";
+    el.formRecordSelect.innerHTML = "";
+
+    if (filtered.length === 0 || activeFields.length === 0) {
+      el.formFieldsGrid.innerHTML =
+        '<div class="empty-state"><p>No records or fields available to edit.</p></div>';
+      el.formPrevBtn.disabled = true;
+      el.formNextBtn.disabled = true;
+      el.formDeleteRecordBtn.disabled = true;
+      return;
+    }
+
+    if (state.formPos < 0) state.formPos = 0;
+    if (state.formPos >= filtered.length) state.formPos = filtered.length - 1;
+
+    const firstKey = activeFields[0]?.key;
+    filtered.forEach((rIdx, pos) => {
+      const opt = document.createElement("option");
+      opt.value = String(pos);
+      const sl = el.includeSlCheckbox.checked ? state.slValues[rIdx] || pos + 1 : pos + 1;
+      const previewVal = firstKey ? String(state.flatRows[rIdx][firstKey] ?? "").trim() : "";
+      opt.textContent = `#${sl}${previewVal ? " — " + previewVal.slice(0, 28) : ""} (${pos + 1}/${filtered.length})`;
+      el.formRecordSelect.appendChild(opt);
+    });
+    el.formRecordSelect.value = String(state.formPos);
+
+    el.formPrevBtn.disabled = state.formPos === 0;
+    el.formNextBtn.disabled = state.formPos === filtered.length - 1;
+    el.formDeleteRecordBtn.disabled = false;
+
+    const rowIdx = filtered[state.formPos];
+    const row = state.flatRows[rowIdx];
+    el.formIncludeCheckbox.checked = state.selectedRowIndices.has(rowIdx);
+
+    if (el.includeSlCheckbox.checked) {
+      const slCard = document.createElement("div");
+      slCard.className = "form-field-card";
+      const slLabel = document.createElement("label");
+      slLabel.textContent = el.slHeaderInput.value.trim() || "SL No";
+      const slInput = document.createElement("input");
+      slInput.type = "text";
+      slInput.className = "input-text";
+      slInput.value = String(state.slValues[rowIdx] ?? "");
+      slInput.addEventListener("input", (e) => {
+        state.slValues[rowIdx] = e.target.value;
+        saveWorkspace();
+      });
+      slCard.append(slLabel, slInput);
+      el.formFieldsGrid.appendChild(slCard);
+    }
+
+    activeFields.forEach((f) => {
+      const card = document.createElement("div");
+      card.className = "form-field-card";
+      const label = document.createElement("label");
+      label.textContent = f.label;
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "input-text";
+      input.value = String(row[f.key] ?? "");
+      input.placeholder = `Enter ${f.label}...`;
+      input.addEventListener("input", (e) => {
+        row[f.key] = e.target.value;
+        saveWorkspace();
+      });
+      card.append(label, input);
+      el.formFieldsGrid.appendChild(card);
+    });
   }
 
   function updateSelectionCounters() {
@@ -1132,24 +1322,24 @@
       doc.autoTable({
         head: [payload.headers],
         body: payload.body,
-        startY: 72,
+        startY: 64,
         theme: "grid",
         styles: {
-          fontSize: 8.5,
-          cellPadding: 5,
+          fontSize: 7.8,
+          cellPadding: 3,
           overflow: "linebreak",
           textColor: [15, 23, 42],
           lineColor: [203, 213, 225],
-          lineWidth: 0.5,
+          lineWidth: 0.4,
         },
         headStyles: {
           fillColor: [241, 245, 249],
           textColor: [15, 23, 42],
           fontStyle: "bold",
           lineColor: [203, 213, 225],
-          lineWidth: 0.5,
+          lineWidth: 0.4,
         },
-        margin: { left: 40, right: 40 },
+        margin: { top: 34, left: 32, right: 32, bottom: 28 },
       });
     }
 
@@ -1209,9 +1399,9 @@
     const margin = 28;
     const contentW = pageW - margin * 2;
 
-    const containerWidthPx = orientation === "landscape" ? 1080 : 760;
-    const rowsPerPage = orientation === "landscape" ? 15 : 22;
-    const totalPages = Math.max(1, Math.ceil(payload.body.length / rowsPerPage));
+    const containerWidthPx = orientation === "landscape" ? 1140 : 820;
+    const maxH = pageH - margin * 2;
+    const targetHeightPx = Math.floor(containerWidthPx * (maxH / contentW));
 
     const esc = (s) =>
       String(s ?? "")
@@ -1228,54 +1418,65 @@
       background: #ffffff;
       color: #0f172a;
       font-family: "Noto Sans Malayalam", "Nirmala UI", "Kartika", "Inter", sans-serif;
-      padding: 16px;
+      padding: 10px 12px;
       box-sizing: border-box;
     `;
     document.body.appendChild(sandbox);
 
     try {
-      for (let page = 0; page < totalPages; page++) {
-        const start = page * rowsPerPage;
-        const slice = payload.body.slice(start, start + rowsPerPage);
+      const pages = [];
+      let cursor = 0;
 
+      while (cursor < payload.body.length) {
+        const pageIndex = pages.length;
         const headerHtml =
-          page === 0
-            ? `<div style="margin-bottom:14px;">
-                 <div style="font-size:20px;font-weight:700;color:#0f172a;margin-bottom:4px;">${esc(payload.title)}</div>
-                 <div style="font-size:11px;color:#64748b;">Generated: ${esc(new Date().toLocaleString())} &bull; Rows: ${payload.body.length} &bull; Columns: ${payload.headers.length}</div>
+          pageIndex === 0
+            ? `<div style="margin-bottom:6px;">
+                 <div style="font-size:16px;font-weight:700;color:#0f172a;margin-bottom:2px;">${esc(payload.title)}</div>
+                 <div style="font-size:9.5px;color:#64748b;">Generated: ${esc(new Date().toLocaleString())} &bull; Rows: ${payload.body.length} &bull; Columns: ${payload.headers.length}</div>
                </div>`
-            : `<div style="font-size:11px;color:#64748b;margin-bottom:8px;">${esc(payload.title)} &mdash; Page ${page + 1} of ${totalPages}</div>`;
+            : `<div style="font-size:9.5px;color:#64748b;margin-bottom:5px;">${esc(payload.title)} &mdash; Page ${pageIndex + 1}</div>`;
 
         sandbox.innerHTML = `
           ${headerHtml}
-          <table style="width:100%;border-collapse:collapse;font-size:12px;line-height:1.45;">
+          <table style="width:100%;border-collapse:collapse;font-size:10px;line-height:1.25;">
             <thead>
               <tr style="background:#f1f5f9;color:#0f172a;">
                 ${payload.headers
                   .map(
                     (h) =>
-                      `<th style="padding:8px 10px;text-align:left;font-weight:600;border:1px solid #cbd5e1;">${esc(h)}</th>`
+                      `<th style="padding:4px 7px;text-align:left;font-weight:600;border:1px solid #cbd5e1;">${esc(h)}</th>`
                   )
                   .join("")}
               </tr>
             </thead>
-            <tbody>
-              ${slice
-                .map(
-                  (row) => `
-                  <tr style="background:#ffffff;">
-                    ${row
-                      .map(
-                        (cell) =>
-                          `<td style="padding:7px 10px;border:1px solid #cbd5e1;color:#0f172a;word-break:break-word;">${esc(cell)}</td>`
-                      )
-                      .join("")}
-                  </tr>`
-                )
-                .join("")}
-            </tbody>
+            <tbody></tbody>
           </table>
         `;
+
+        const tbody = sandbox.querySelector("tbody");
+        const pageRows = [];
+
+        while (cursor < payload.body.length) {
+          const row = payload.body[cursor];
+          const tr = document.createElement("tr");
+          tr.style.background = "#ffffff";
+          tr.innerHTML = row
+            .map(
+              (cell) =>
+                `<td style="padding:3.5px 7px;border:1px solid #cbd5e1;color:#0f172a;word-break:break-word;">${esc(cell)}</td>`
+            )
+            .join("");
+          tbody.appendChild(tr);
+
+          if (sandbox.scrollHeight > targetHeightPx && pageRows.length > 0) {
+            tbody.removeChild(tr);
+            break;
+          }
+
+          pageRows.push(row);
+          cursor++;
+        }
 
         const canvas = await window.html2canvas(sandbox, {
           scale: 2,
@@ -1283,16 +1484,19 @@
           useCORS: true,
         });
 
+        pages.push(canvas);
+      }
+
+      for (let i = 0; i < pages.length; i++) {
+        const canvas = pages[i];
         const imgData = canvas.toDataURL("image/png");
         let drawW = contentW;
         let drawH = (canvas.height * drawW) / canvas.width;
-        const maxH = pageH - margin * 2;
         if (drawH > maxH) {
           drawH = maxH;
           drawW = (canvas.width * drawH) / canvas.height;
         }
-
-        if (page > 0) doc.addPage();
+        if (i > 0) doc.addPage();
         doc.addImage(imgData, "PNG", margin, margin, drawW, drawH);
       }
 
@@ -1490,6 +1694,7 @@
             title: el.exportTitleInput.value,
             filename: el.exportFilenameInput.value,
             pdfOrientation: el.pdfOrientationSelect.value,
+            pdfRowsPerPage: el.pdfRowsPerPageInput.value,
             flattenArrays: el.flattenArraysCheckbox.checked,
             includeSl: el.includeSlCheckbox.checked,
             slHeader: el.slHeaderInput.value,
@@ -1527,6 +1732,7 @@
         el.exportTitleInput.value = snap.settings.title ?? "Exported JSON Data";
         el.exportFilenameInput.value = snap.settings.filename ?? "custom-export";
         el.pdfOrientationSelect.value = snap.settings.pdfOrientation ?? "auto";
+        el.pdfRowsPerPageInput.value = String(Math.max(25, Number(snap.settings.pdfRowsPerPage) || 25));
         el.flattenArraysCheckbox.checked = snap.settings.flattenArrays !== false;
         el.includeSlCheckbox.checked = snap.settings.includeSl !== false;
         el.slHeaderInput.value = snap.settings.slHeader ?? "SL No";
